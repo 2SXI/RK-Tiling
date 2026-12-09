@@ -27,6 +27,24 @@
     window.addEventListener('resize', function () { if (window.innerWidth > 1060) setOpen(false); });
   }
 
+  /* Signature header: float into a pill on scroll, with a scroll-progress line */
+  (function () {
+    var hdr = document.querySelector('.site-header');
+    if (!hdr) return;
+    var ticking = false, on = false;
+    function update() {
+      ticking = false;
+      var y = window.scrollY || window.pageYOffset;
+      if (!on && y > 48) { on = true; hdr.classList.add('is-scrolled'); }
+      else if (on && y < 12) { on = false; hdr.classList.remove('is-scrolled'); }
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      hdr.style.setProperty('--p', max > 0 ? Math.min(1, y / max).toFixed(4) : 0);
+    }
+    window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  })();
+
   /* Reveal on scroll (content is visible by default if JS or IntersectionObserver is unavailable) */
   var reveals = document.querySelectorAll('.reveal');
   if ('IntersectionObserver' in window && reveals.length) {
@@ -270,8 +288,13 @@
   // Wall tiles are sold by the box: 1 box covers 1.44 m\u00b2
   var WALL_BOX_M2 = 1.44;
 
+  // Latest calculated figures per estimator type, exposed for the quotation-request PDF
+  var estData = { floor: null, wall: null };
+
   function renderTileResults(el, area, type) {
     if (area <= 0) {
+      estData[type] = null;
+      document.dispatchEvent(new CustomEvent('rk:estimate-change'));
       el.innerHTML = '<div class="est-placeholder">Enter dimensions to see instant estimates.</div>';
       return;
     }
@@ -282,15 +305,19 @@
     var bonding = ceil(area / 4);  // 5 L bonding liquid covers 20 m\u00b2 (0.25 L per m\u00b2)
 
     var packRow = '';
+    var rec = { area: area, tiles: tiles, adhesive: adhesive, grout: grout, bonding: bonding, rooms: roomList(type) };
     if (type === 'floor') {
       var sizeSel = document.getElementById('floorTileSize');
       var parts = sizeSel.value.split('|').map(Number);
       var packs = ceil(tileArea / parts[0]);
+      rec.tileSize = sizeSel.options[sizeSel.selectedIndex].text;
+      rec.packM2 = parts[0]; rec.packs = packs; rec.pieces = packs * parts[1];
       packRow = resultItem('Packs needed (' + parts[0] + ' m\u00b2/pack)', packs, 'packs') +
                 resultItem('Total pieces', packs * parts[1], 'pcs');
     }
 
     if (type === 'wall') {
+      rec.boxM2 = WALL_BOX_M2; rec.boxes = ceil(tileArea / WALL_BOX_M2);
       packRow = resultItem('Boxes needed (' + WALL_BOX_M2 + ' m\u00b2 per box)', ceil(tileArea / WALL_BOX_M2), 'boxes');
     }
 
@@ -301,7 +328,21 @@
       resultItem('Tile adhesive (20 kg bags)', adhesive, 'bags') +
       resultItem('Grout (5 kg packs)', grout, 'packs') +
       resultItem('Bonding liquid', bonding, 'litres');
+    estData[type] = rec;
+    document.dispatchEvent(new CustomEvent('rk:estimate-change'));
   }
+
+  function roomList(type) {
+    var out = [];
+    card.querySelectorAll('[data-rooms="' + type + '-rooms"] .est-room').forEach(function (room) {
+      var a = parseFloat(room.querySelector('.a-inp').value) || 0;
+      var b = parseFloat(room.querySelector('.b-inp').value) || 0;
+      if (a > 0 && b > 0) out.push({ label: room.querySelector('.room-num').textContent, a: a, b: b, area: a * b });
+    });
+    return out;
+  }
+
+  window.RKEstimator = { get: function () { return { floor: estData.floor, wall: estData.wall }; } };
 
   function calcArea(type) {
     var wrap = card.querySelector('[data-rooms="' + type + '-rooms"]');
